@@ -38,6 +38,7 @@ from mfgparams.validation import (
 )
 
 from .formulas import (
+    DrillingMetrics,
     calculate_drilling_metrics,
     calculate_drilling_metrics_at_rpm,
     calculate_power_constrained_metrics,
@@ -58,6 +59,49 @@ def _error_result(
         feasibility_warning=None,
         error=error,
         mode=mode,
+    )
+
+
+def _reject_if_invalid(
+    metrics: DrillingMetrics,
+    unit_system: UnitSystem,
+    mode: CalculationMode,
+    locale: str,
+    *,
+    error_code: str,
+    error_message_key: str,
+) -> DrillingMetrics | CalculationResult:
+    """Guard against a metrics result with any non-finite or non-positive field.
+
+    Mirrors milling's ``_calculate._reject_if_invalid`` and turning's
+    identical guard: an extreme-but-individually-"valid" input can make a
+    field underflow to exactly ``0.0`` or overflow to ``inf``/``nan`` while
+    other fields stay finite. For example, a subnormal ``target_rpm``
+    (e.g. 5e-324 in FIXED_RPM mode, which has no lower bound beyond
+    positivity/finiteness) underflows ``feed_rate_mm_min`` to 0.0, and an
+    extreme ``target_rpm`` or subnormal ``diameter`` can overflow power to
+    ``inf`` or underflow torque to 0.0. Every field here is a product or
+    quotient of strictly positive validated inputs, so none of them can
+    ever legitimately be zero or non-finite; reaching one is always
+    underflow/overflow, never a real result, and must not violate the
+    never-raises, structured-error API contract (FR-012/FR-015).
+    """
+
+    if all(
+        math.isfinite(value) and value > 0
+        for value in (
+            metrics.spindle_speed_rpm,
+            metrics.feed_rate_mm_min,
+            metrics.machining_time_min,
+            metrics.torque_nm,
+            metrics.power_kw,
+        )
+    ):
+        return metrics
+    return _error_result(
+        unit_system,
+        ErrorInfo(error_code, translate(locale, error_message_key), message_key=error_message_key),
+        mode,
     )
 
 
@@ -98,27 +142,42 @@ def _compute_metrics(
         metrics = calculate_power_constrained_metrics(
             diameter_mm, depth_mm, resolved_material, resolved_tool, available_power_kw
         )
-        if not math.isfinite(metrics.spindle_speed_rpm) or metrics.spindle_speed_rpm <= 0:
-            return _error_result(
-                unit_system,
-                ErrorInfo(
-                    "INFEASIBLE_POWER_BUDGET",
-                    translate(locale, "error.infeasible_power_budget"),
-                    message_key="error.infeasible_power_budget",
-                ),
-                mode,
-            )
-        return metrics
+        return _reject_if_invalid(
+            metrics,
+            unit_system,
+            mode,
+            locale,
+            error_code="INFEASIBLE_POWER_BUDGET",
+            error_message_key="error.infeasible_power_budget",
+        )
 
     if mode is CalculationMode.FIXED_RPM:
         # target_rpm is guaranteed non-None here (INVALID_TARGET_RPM is
         # returned earlier in calculate() when it is None for this mode).
         assert target_rpm is not None
-        return calculate_drilling_metrics_at_rpm(
+        fixed_rpm_metrics = calculate_drilling_metrics_at_rpm(
             diameter_mm, depth_mm, resolved_material, resolved_tool, target_rpm
         )
+        return _reject_if_invalid(
+            fixed_rpm_metrics,
+            unit_system,
+            mode,
+            locale,
+            error_code="CALCULATION_OVERFLOW",
+            error_message_key="error.calculation_overflow",
+        )
 
-    return calculate_drilling_metrics(diameter_mm, depth_mm, resolved_material, resolved_tool)
+    standard_metrics = calculate_drilling_metrics(
+        diameter_mm, depth_mm, resolved_material, resolved_tool
+    )
+    return _reject_if_invalid(
+        standard_metrics,
+        unit_system,
+        mode,
+        locale,
+        error_code="CALCULATION_OVERFLOW",
+        error_message_key="error.calculation_overflow",
+    )
 
 
 def _resolve_material_and_tool(

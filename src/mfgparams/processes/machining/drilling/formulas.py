@@ -69,14 +69,38 @@ def calculate_drilling_metrics_at_rpm(
         The computed :class:`DrillingMetrics`.
     """
 
+    # An arbitrary-precision Python int too large to convert to a C double
+    # (e.g. target_rpm=10**1000 in FIXED_RPM mode -- validate_target_rpm's
+    # finiteness check accepts it, since Python ints are always "finite")
+    # would otherwise raise OverflowError from the very first multiplication
+    # below. inf is the mathematically sensible limit for an unrepresentably
+    # large spindle speed, and is caught by the orchestration layer's
+    # finiteness check afterwards (mirrors turning's identical guard).
+    try:
+        spindle_speed_rpm = float(spindle_speed_rpm)
+    except OverflowError:
+        spindle_speed_rpm = math.inf
+
     feed_per_rev_mm = material.reference_feed_per_rev_mm * tool.feed_factor
 
     # Feed rate: vf = n * fn
     feed_rate_mm_min = spindle_speed_rpm * feed_per_rev_mm
 
     # Machining time: tc = (depth + point-engagement allowance) / vf
+    # A subnormal-but-finite spindle_speed_rpm can make feed_rate_mm_min
+    # underflow to exactly 0.0 (e.g. target_rpm=5e-324 in FIXED_RPM mode,
+    # which has no lower bound beyond positivity/finiteness) -- Python raises
+    # ZeroDivisionError for float/0.0 rather than returning inf, so guard
+    # explicitly, mirroring milling's and turning's identical guard. inf is
+    # the mathematically correct machining time at a zero feed rate, and is
+    # caught by the orchestration layer's finiteness check afterwards
+    # (_reject_if_invalid() in __init__.py).
     point_allowance_mm = POINT_ANGLE_ALLOWANCE_FACTOR * diameter_mm
-    machining_time_min = (depth_mm + point_allowance_mm) / feed_rate_mm_min
+    machining_time_min = (
+        float("inf")
+        if feed_rate_mm_min == 0
+        else (depth_mm + point_allowance_mm) / feed_rate_mm_min
+    )
 
     # Torque: Mc = (Kc * D^2 * fn) / 4000 — independent of spindle speed
     # (research.md #1).
