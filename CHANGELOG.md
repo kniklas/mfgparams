@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Drilling `calculate()` now reports a structured `CALCULATION_OVERFLOW` error
+  for extreme but individually valid inputs (e.g. a subnormal `target_rpm` of
+  `5e-324`, an oversized `target_rpm`, or a subnormal `diameter`) whose
+  calculated fields would underflow to zero or overflow to infinity, instead
+  of raising `ZeroDivisionError`/`OverflowError` or returning a meaningless
+  zero-power result. Mirrors the existing milling and turning guards
+  (issue #55).
+
 ## [2.6.1] - 2026-09-27
 
 ### Added

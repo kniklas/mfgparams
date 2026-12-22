@@ -51,7 +51,11 @@ Base error codes (``001-metal-drilling-calc``): ``INVALID_DIAMETER``,
 ``INVALID_DEPTH``, ``MISSING_MATERIAL``, ``MISSING_TOOL``,
 ``UNUSABLE_MATERIAL``. Calculation-mode error codes
 (``002-constrained-calculation-modes``, see "Calculation modes" below):
-``INVALID_TARGET_RPM``, ``MODE_CONFLICT``, ``INFEASIBLE_POWER_BUDGET``.
+``INVALID_TARGET_RPM``, ``MODE_CONFLICT``, ``INFEASIBLE_POWER_BUDGET``,
+``CALCULATION_OVERFLOW``. ``CALCULATION_OVERFLOW`` (shared with milling and
+turning) reports a calculation whose fields would underflow to zero or
+overflow to infinity for an extreme but individually valid input, instead of
+returning a meaningless result or raising.
 ``INVALID_AVAILABLE_POWER`` was introduced later, by
 ``010-milling-calculation-modes`` (operation-agnostic validation shared
 with milling — see its spec's Key Decisions), but the shared
@@ -115,12 +119,11 @@ reusing this same contract.
     .. note::
         ``validate_target_rpm()`` only checks positivity and finiteness, not
         a practical lower bound: an extreme subnormal value (e.g.
-        ``5e-324``) currently passes validation but underflows the feed-rate
-        calculation to zero and raises ``ZeroDivisionError`` in
-        ``calculate_drilling_metrics_at_rpm()``, contradicting
-        ``calculate()``'s documented never-raises contract. Tracked as a
-        pre-existing bug in issue #55, not something this drilling
-        documentation PR introduces or fixes.
+        ``5e-324``) passes validation, underflows the feed-rate calculation
+        to zero in ``calculate_drilling_metrics_at_rpm()``, and is reported
+        as a structured ``CALCULATION_OVERFLOW`` error rather than raising
+        ``ZeroDivisionError``, keeping ``calculate()``'s documented
+        never-raises contract (mirroring milling and turning).
 
 Supplying both ``target_rpm`` and ``POWER_CONSTRAINED`` mode is rejected as
 ``MODE_CONFLICT`` rather than silently picking one.
